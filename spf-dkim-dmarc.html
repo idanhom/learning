@@ -2,11 +2,11 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-HyH19eOan3xAe3WbNL6KKshkA5ZM7jQ1sBBaFzU0f34=' 'sha256-dq2xLzzeaWzMvvJ49w21C1F/mCEysOZ8+AUPAinxrkM=' 'sha256-23J6692uSJyWHwQjwsiy7QCtYD1MtUAttKzLU/TOKWY=' 'sha256-h+RlcQbeXjyrgNTR/gXFGweK5Hs4zSpcjdxZgSxDoPk=' 'sha256-Hbti5ZkFCZTfYFAIC2odHFiOCF1Q8YRKVSKcAqgtH9I=' 'sha256-frI/EiXAdoXQ49D7aWfoeVvQBpGMEpE4BPcUF/yc9oI='; style-src 'unsafe-inline'; img-src data: blob:; font-src 'none'; connect-src 'none'; media-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-rP8mwBFKCEXmPqzCy3FG6NrFjUvp5dZIJUsuH8sNmtM=' 'sha256-dq2xLzzeaWzMvvJ49w21C1F/mCEysOZ8+AUPAinxrkM=' 'sha256-23J6692uSJyWHwQjwsiy7QCtYD1MtUAttKzLU/TOKWY=' 'sha256-h+RlcQbeXjyrgNTR/gXFGweK5Hs4zSpcjdxZgSxDoPk=' 'sha256-Hbti5ZkFCZTfYFAIC2odHFiOCF1Q8YRKVSKcAqgtH9I=' 'sha256-P4NAePtiidkp3HKHMFtJNdAeMvo7wnCglcxrFnRIt1w='; style-src 'unsafe-inline'; img-src data: blob:; font-src 'none'; connect-src 'none'; media-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <meta name="referrer" content="no-referrer">
-<meta name="generator" content="gamify-artifact engine 2.0.0">
+<meta name="generator" content="gamify-artifact engine 2.1.0">
 <title>Who Really Sent This: SPF, DKIM and DMARC from the ground up</title>
 <link rel="icon" href="data:,">
 <style>
@@ -366,6 +366,9 @@ ul.badge-grid, .new-badges ul, .goal-list, .seq-list { list-style: none; padding
   .is-seg > [class*="is-"]:not(.is-now) { background: Highlight; }
   .trail, .fx-confetti { display: none; }
 }
+.dialog-status { margin: 0; overflow-wrap: anywhere; }
+.dialog-status:empty { display: none; }
+.dialog.is-drop { outline: 3px dashed var(--accent); outline-offset: -6px; }
 
 /* fx.css: short animations, disabled by prefers-reduced-motion and by the motion setting. */
 @keyframes fx-pop { 35% { scale: 1.07; } 65% { scale: 0.98; } }
@@ -480,7 +483,7 @@ button.hs-node:hover:not(:disabled) { border-color: var(--accent); }
 (function () {
 'use strict';
 const G = (window.G = window.G || {});
-G.version = '2.0.0';
+G.version = '2.1.0';
 const test = new URLSearchParams(location.search);
 G.testMode = /^(1|run)$/.test(test.get('__test') || '');
 G.testRun = test.get('__test') === 'run';
@@ -906,19 +909,37 @@ S.awardBadges = (ctx) => {
 const h = G.h, t = G.t, ui = (G.ui = {});
 
 // Modal on native <dialog> (focus trap, Esc). Resolves with the chosen action's value or null.
+// An action's check() returning false keeps the dialog open; o.onMount(dlg) runs once it is in the page.
 ui.dialog = (o) => new Promise((resolve) => {
   const prev = document.activeElement, id = 'dlg-' + Math.floor(G.rng() * 1e9);
   let value = null;
   const dlg = h('dialog.dialog', { 'aria-labelledby': id }, h('h2', { id: id }, o.title), h('div.dialog-body', null, o.body || null),
     h('div.dialog-actions', null, (o.actions || [{ label: t.ok, value: true, primary: true }]).map((a) =>
-      h('button.btn' + (a.primary ? '.primary' : '') + (a.danger ? '.danger' : ''), { on: { click: () => { value = a.value; dlg.close(); } } }, a.label))));
+      h('button.btn' + (a.primary ? '.primary' : '') + (a.danger ? '.danger' : ''), { on: { click: () => {
+        if (a.check && !a.check()) return;
+        value = a.value;
+        dlg.close();
+      } } }, a.label))));
   dlg.addEventListener('close', () => { dlg.remove(); if (prev && prev.isConnected) prev.focus(); resolve(value); });
   document.body.append(dlg);
+  if (o.onMount) o.onMount(dlg);
   dlg.showModal();
   (dlg.querySelector('.primary') || dlg.querySelector('button')).focus();
 });
 ui.confirm = (title, text, ok, cancel, danger) => ui.dialog({ title: title, body: h('p', null, text),
   actions: [{ label: cancel || t.cancel, value: false }, { label: ok || t.ok, value: true, primary: true, danger: danger }] }).then((v) => v === true);
+// Clipboard, then select-and-copy in `ta` (file://, iframes without clipboard access). Resolves true when copied;
+// on false the text is left selected for the player to copy by hand.
+ui.copyText = (text, ta) => {
+  const bySelection = () => {
+    const box = ta.closest('details');
+    if (box) box.open = true;
+    ta.focus();
+    ta.setSelectionRange(0, ta.value.length);
+    try { return document.execCommand('copy'); } catch (e) { return false; }
+  };
+  return navigator.clipboard && navigator.clipboard.writeText ? navigator.clipboard.writeText(text).then(() => true, bySelection) : Promise.resolve(bySelection());
+};
 
 // A quote that starts mid-sentence or stops short is shown with an ellipsis, so it reads as an excerpt.
 const excerpt = (q) => (/^[a-z]/.test(q) ? '\u2026' : '') + q + (/[.!?:)\u201d"']$/.test(q) ? '' : '\u2026');
@@ -1052,7 +1073,7 @@ G.util.frac = (want, got) => want.filter((w, i) => Array.isArray(got) && got[i] 
 })(window.G);
 
 /* ---- engine/persist.js ---- */
-/* persist.js: guarded localStorage (memory fallback + banner), sanitised loads, debounced saves, merge, export/import. */
+/* persist.js: guarded localStorage (memory fallback + banner), sanitised loads, debounced saves, merge, backup links and files, merging restore. */
 (function (G) {
 'use strict';
 const KEY = 'gamify:' + G.content.meta.gameId, SCHEMA = 1, U = G.util;
@@ -1140,7 +1161,10 @@ function merge(a, b) {
   for (const [id, y] of Object.entries(b.items)) if (!m.items[id] || y.seen > m.items[id].seen) m.items[id] = y;
   m.badges = Object.assign({}, b.badges, m.badges);
   m.briefed = Object.assign({}, b.briefed, m.briefed);
-  for (const [id, y] of Object.entries(b.labs)) m.labs[id] = { goals: Object.assign({}, y.goals, (m.labs[id] || {}).goals), store: y.store };
+  for (const [id, y] of Object.entries(b.labs)) {
+    const x = m.labs[id] || {};
+    m.labs[id] = { goals: Object.assign({}, y.goals, x.goals), store: Object.keys(y.store || {}).length ? y.store : x.store || {} };
+  }
   if (b.daily.last > m.daily.last || (b.daily.last === m.daily.last && b.daily.count > m.daily.count)) m.daily = b.daily;
   m.reviews = max(a.reviews, b.reviews);
   return m;
@@ -1149,12 +1173,42 @@ function merge(a, b) {
 const exportText = () => JSON.stringify({ kind: 'gamify-progress', gameId: G.content.meta.gameId, engine: G.version,
   exported: new Date(G.clock.now()).toISOString(), record: G.store.get() });
 
-function showCode(data) {
-  const ta = G.h('textarea.code-box', { rows: 8, readonly: true, 'aria-label': 'Progress code' });
-  ta.value = data;
-  G.ui.dialog({ title: 'Copy your progress', body: [G.h('p', null, 'Copy this code and keep it somewhere safe. Import it in another browser to continue.'), ta],
-    actions: [{ label: 'Close', value: true, primary: true }] });
-  setTimeout(() => ta.select(), 30);
+// Progress codes: 'gp1.' + base64url(deflate-raw(export JSON)). A restore link carries one in its fragment, which never reaches a server.
+const MAX = 262144, CODE = /^gp1\.([A-Za-z0-9_-]{1,131072})$/, NOT_OURS = 'This is not a progress backup for this game.';
+const canCode = () => typeof CompressionStream === 'function' && typeof DecompressionStream === 'function';
+
+async function encodeCode(text) {
+  const buf = new Uint8Array(await new Response(new Response(text).body.pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer());
+  let bin = '';
+  for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+  return 'gp1.' + btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+// Output capped at MAX while it streams, so a small hostile code cannot inflate to megabytes.
+async function decodeCode(b64) {
+  const damaged = 'This progress code is damaged or incomplete. Copy the whole link or code and try again.';
+  let bytes;
+  try { bytes = Uint8Array.from(atob(b64.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0)); } catch (e) { throw new Error(damaged); }
+  const reader = new Response(bytes).body.pipeThrough(new DecompressionStream('deflate-raw')).getReader(), dec = new TextDecoder();
+  let out = '', size = 0;
+  try {
+    for (let r = await reader.read(); !r.done; r = await reader.read()) {
+      size += r.value.length;
+      if (size > MAX) { reader.cancel().catch(() => {}); throw new Error(NOT_OURS); }
+      out += dec.decode(r.value, { stream: true });
+    }
+  } catch (e) { throw new Error(e.message === NOT_OURS ? NOT_OURS : damaged); }
+  return out + dec.decode();
+}
+
+// Key order differs between merged and stored records, so compare with sorted keys.
+const canon = (v) => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((y) => [y, x[y]])) : x));
+const summarize = (rec) => ({ xp: rec.profile.xp, cleared: Object.values(rec.levels).filter((L) => L.cleared).length, total: G.content.levels.length });
+// A restore only adds: scored progress takes the better of the two, while this device keeps its display settings and lab sandboxes.
+function mergeImport(rec) {
+  const cur = G.store.get(), m = merge(cur, rec);
+  m.profile.settings = cur.profile.settings;
+  for (const id of Object.keys(m.labs)) if (Object.keys((cur.labs[id] || {}).store || {}).length) m.labs[id].store = cur.labs[id].store;
+  return m;
 }
 
 G.persist = {
@@ -1163,28 +1217,57 @@ G.persist = {
   sanitize: sanitize,
   flush: () => scheduled.flush(),
   inMemory: () => useMemory,
-  exportProgress() {
-    const data = exportText();
-    try {
-      const url = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = G.content.meta.gameId + '-progress.json';
-      document.body.append(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 4000);
-    } catch (e) { showCode(data); }
+  backupText: exportText,
+  saveFile() {
+    const url = URL.createObjectURL(new Blob([exportText()], { type: 'application/json' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = G.content.meta.gameId + '-progress.json';
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    return a.download;
   },
-  // Exported file or pasted code -> sanitised record, or a readable error.
+  async restoreLink() {
+    if (!canCode()) throw new Error('This browser cannot make progress codes.');
+    return location.href.split('#')[0] + '#restore=' + await encodeCode(exportText());
+  },
+  // Called before the router starts: returns the code from a #restore= address (or '' when malformed), null otherwise.
+  // The fragment is always replaced, so a reload or the back button cannot apply it again.
+  takeRestore() {
+    const hash = location.hash;
+    if (!/^#restore=/.test(hash)) return null;
+    try { history.replaceState(null, '', '#/'); } catch (e) { location.replace('#/'); }
+    return CODE.test(hash.slice(9)) ? hash.slice(9) : '';
+  },
+  // A pasted link, progress code or export JSON -> export JSON text.
+  async readTransfer(text) {
+    let s = String(text || '').trim();
+    if (s[0] === '{') return s;
+    s = s.replace(/\s+/g, '');
+    if (s.includes('#restore=')) s = s.slice(s.indexOf('#restore=') + 9);
+    const m = CODE.exec(s);
+    if (!m) throw new Error(NOT_OURS);
+    if (!canCode()) throw new Error('This browser cannot read progress codes. Use the progress file instead.');
+    return decodeCode(m[1]);
+  },
+  // Export JSON -> { record (sanitised), exported (ms or 0) }, or a readable error.
   parseImport(text) {
     let o = null;
-    try { o = text.length < 262144 && JSON.parse(text); } catch (e) { /* reported below */ }
-    if (!o || o.kind !== 'gamify-progress' || !o.record) throw new Error('This is not a progress file for this game.');
+    try { o = text.length < MAX && JSON.parse(text); } catch (e) { /* reported below */ }
+    if (!o || o.kind !== 'gamify-progress' || !o.record) throw new Error(NOT_OURS);
     if (o.gameId !== G.content.meta.gameId) throw new Error('This progress belongs to another game (' + String(o.gameId).slice(0, 60) + ').');
-    return sanitize(migrate(o.record));
+    const at = typeof o.exported === 'string' ? Date.parse(o.exported) : NaN;
+    return { record: sanitize(migrate(o.record)), exported: isFinite(at) ? at : 0 };
   },
-  importRecord(rec) { G.store.dispatch('replace', rec); scheduled.flush(); },
+  summarize: summarize,
+  // What restoring `rec` would change here, for the preview.
+  restorePlan(rec) {
+    const cur = G.store.get(), m = mergeImport(rec);
+    return { before: summarize(cur), after: summarize(m), backup: summarize(rec), same: canon(m) === canon(sanitize(cur)) };
+  },
+  importRecord(rec) { G.store.dispatch('replace', mergeImport(rec)); scheduled.flush(); },
   reset() { G.store.dispatch('replace', fresh()); scheduled.flush(); },
   start() {
     G.store.subscribe(() => scheduled());
@@ -2259,7 +2342,7 @@ G.screens.glossary = {
 })(window.G);
 
 /* ---- engine/screens/settings.js ---- */
-/* screens/settings.js: sound, motion, theme, and progress export / import / reset. */
+/* screens/settings.js: sound, motion, theme, and progress backup / restore / reset. */
 (function (G) {
 'use strict';
 const h = G.h, t = G.t, ui = G.ui;
@@ -2284,32 +2367,94 @@ function radios(key, label, options) {
 }
 
 const done = (msg) => { ui.applySettings(); ui.toast(msg, 'check'); G.router.rerender(); };
+const btn = (label, fn, cls) => h('button.btn' + (cls || ''), { on: { click: fn } }, label);
+const summary = (s) => 'XP ' + s.xp + ', ' + s.cleared + ' of ' + s.total + ' levels cleared';
+const restored = (r) => { G.persist.importRecord(r.record); done('Progress restored'); };
 
-function importFlow() {
-  const file = h('input', { type: 'file', accept: '.json,application/json', id: 'imp-file' });
-  const ta = h('textarea.code-box', { rows: 5, id: 'imp-text', placeholder: 'Or paste progress code here' });
-  file.addEventListener('change', () => { const f = file.files[0]; if (f && f.size < 262144) f.text().then((x) => { ta.value = x; }); });
-  ui.dialog({ title: 'Import progress', body: [h('label', { for: 'imp-file' }, 'Progress file'), file, h('label.sr-only', { for: 'imp-text' }, 'Progress code'), ta],
-    actions: [{ label: t.cancel, value: false }, { label: 'Import', value: true, primary: true }] }).then((ok) => {
-    if (!ok) return;
-    let rec;
-    try { rec = G.persist.parseImport(ta.value); } catch (e) { return ui.dialog({ title: 'Import failed', body: h('p.error-text', null, e.message) }); }
-    ui.confirm('Replace your progress?', 'The imported progress replaces what is saved in this browser.', 'Replace', t.cancel, true)
-      .then((yes) => { if (yes) { G.persist.importRecord(rec); done('Progress imported'); } });
-  });
+// What a backup holds and what restoring it adds here.
+function describe(r) {
+  const p = G.persist.restorePlan(r.record);
+  const gain = [p.after.xp > p.before.xp && p.after.xp - p.before.xp + ' XP', p.after.cleared > p.before.cleared && G.util.plural(p.after.cleared - p.before.cleared, 'cleared level')];
+  const from = r.exported ? 'Backup from ' + new Date(r.exported).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : 'Backup';
+  return { same: p.same, text: from + ': ' + summary(p.backup) + '. ' + (p.same ? 'Nothing new: this browser already has all of it.'
+    : 'Restoring adds ' + (gain.filter(Boolean).join(' and ') || 'review and lab progress') + '; nothing here is lost.') };
+}
+
+// A restore link (or the export JSON where the browser cannot compress) to share, copy, or save as a file.
+function backupFlow(link) {
+  const value = link || G.persist.backupText(), what = link ? 'link' : 'code';
+  const ta = h('textarea.code-box', { rows: 4, readonly: true, id: 'backup-text' }), status = h('p.small.dialog-status', { role: 'status' });
+  const say = (text) => { status.textContent = text; };
+  ta.value = value;
+  const copy = () => ui.copyText(value, ta).then((ok) => say(ok ? 'Copied. Paste it into a note, mail or chat you can open on the other device.' : 'Press Ctrl+C, or long-press and Copy.'));
+  const share = () => navigator.share(link ? { title: G.util.plain(G.content.meta.title), url: value } : { text: value })
+    .then(() => say('Shared.'), (e) => e.name === 'AbortError' || say('Sharing failed. Copy the ' + what + ' instead.'));
+  ui.dialog({ title: 'Back up progress', body: [
+    h('p', null, summary(G.persist.summarize(G.store.get())) + '.'),
+    h('p.muted.small', null, link ? 'Open this link on your other device, in its browser rather than inside a chat app. Restoring adds to the progress there; nothing is lost.'
+      : 'Paste this code into Restore on your other device. Restoring adds to the progress there; nothing is lost.'),
+    h('div.row', null, navigator.share ? btn('Share ' + what, share) : null, btn('Copy ' + what, copy, '.primary'),
+      btn('Save file', () => say('Saving ' + G.persist.saveFile() + ' to your downloads.'))),
+    h('details', null, h('summary', null, 'Show the ' + what), h('label.sr-only', { for: 'backup-text' }, 'Backup ' + what), ta),
+    status], actions: [{ label: 'Done', value: true }] });
+}
+
+// A pasted link or code, or the backup file (picked or dropped); previewed as soon as it reads.
+function restoreFlow() {
+  const file = h('input', { type: 'file', accept: '.json,.txt,application/json,text/plain', id: 'imp-file' });
+  const ta = h('textarea.code-box', { rows: 4, id: 'imp-text', placeholder: 'https://…#restore=gp1.…' }), status = h('p.small.dialog-status', { role: 'status' });
+  const say = (text, bad) => { status.textContent = text; status.classList.toggle('error-text', !!bad); };
+  let found = null, seq = 0;
+  const read = () => {
+    const n = ++seq;
+    found = null;
+    if (!ta.value.trim()) return say('');
+    say('Reading the backup…');
+    G.persist.readTransfer(ta.value).then(G.persist.parseImport).then((r) => {
+      if (n === seq) { found = Object.assign(r, describe(r)); say(found.text); }
+    }, (e) => n === seq && say(e.message, true));
+  };
+  const load = (f) => { if (f) f.size < 262144 ? f.text().then((x) => { ta.value = x; read(); }) : say('This file is too large to be a progress backup.', true); };
+  ta.addEventListener('input', read);
+  file.addEventListener('change', () => load(file.files[0]));
+  const dropZone = (dlg) => {
+    const over = (on) => (e) => { e.preventDefault(); dlg.classList.toggle('is-drop', on); };
+    dlg.addEventListener('dragover', over(true));
+    dlg.addEventListener('dragleave', over(false));
+    dlg.addEventListener('drop', (e) => { over(false)(e); load(e.dataTransfer.files[0]); });
+  };
+  const ready = () => {
+    if (!found && !ta.value.trim()) say('Paste a restore link or code, or choose the backup file.', true);
+    return !!found;
+  };
+  ui.dialog({ title: 'Restore progress', onMount: dropZone,
+    body: [h('label', { for: 'imp-text' }, 'Restore link or progress code'), ta, h('label', { for: 'imp-file' }, 'Or the backup file (you can drop it here)'), file, status],
+    actions: [{ label: t.cancel, value: false }, { label: 'Restore', value: true, primary: true, check: ready }] })
+    .then((ok) => { if (ok) found.same ? ui.toast('Nothing new to restore', 'check') : restored(found); });
+}
+
+// A restore link opened in this browser. It can come from anyone, so it is previewed and confirmed, and only ever adds.
+function linkFlow(code) {
+  G.persist.readTransfer(code).then(G.persist.parseImport).then((r) => {
+    const d = describe(r);
+    if (d.same) return ui.dialog({ title: 'Already restored', body: h('p', null, d.text) });
+    return ui.confirm('Restore progress?', d.text, 'Restore', t.cancel).then((yes) => yes && restored(r));
+  }).catch((e) => ui.dialog({ title: 'Restore failed', body: h('p.error-text', null, e.message) }));
 }
 
 G.screens.settings = {
+  restoreLink: linkFlow,
   mount(el) {
-    const btn = (label, fn, cls) => h('button.btn' + (cls || ''), { on: { click: fn } }, label);
+    let link = null;
+    G.persist.restoreLink().then((x) => { link = x; }, () => {});
     el.append(ui.topbar({ back: '#/map', backLabel: t.map, title: t.settings }),
       h('section.card', { 'aria-label': 'Preferences' },
         toggle('sound', 'Sound effects', 'Press M anywhere to toggle.'),
         radios('motion', 'Motion', [['auto', 'Follow system'], ['reduce', 'Reduced']]),
         radios('theme', 'Theme', [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']])),
       h('section.card', { 'aria-labelledby': 'progress-h' }, h('h2.h-small', { id: 'progress-h' }, 'Your progress'),
-        h('p.muted', null, G.persist.inMemory() ? t.unsaved : 'Saved in this browser only. Export it to move it elsewhere.'),
-        h('div.row', null, btn('Export file', G.persist.exportProgress), btn('Import', importFlow),
+        h('p.muted', null, G.persist.inMemory() ? t.unsaved : 'Saved in this browser only. Back up for a link that restores it on another device.'),
+        h('div.row', null, btn('Back up', () => backupFlow(link)), btn('Restore', restoreFlow),
           btn('Reset', () => ui.confirm('Reset all progress?', 'XP, stars, badges, reviews and lab goals will be deleted. This cannot be undone.', 'Reset', t.cancel, true)
             .then((ok) => { if (ok) { G.persist.reset(); done('Progress reset'); } }), '.danger'))),
       h('p.muted.small.center', null, 'Engine ' + G.version + '. Press ? for keyboard shortcuts.'));
@@ -2459,6 +2604,7 @@ const game = window.__game = {
   labSelfTest: labSelfTest,
   labDemo: labDemo,
   audit: audit,
+  auditHere: () => auditDom(G.router.hash()),
   openItem(id, itemId) {
     go(lv(id));
     const c = G.screens.level.active;
@@ -4018,10 +4164,11 @@ G.registerSim({
 })();
 </script>
 <script>/* ---- engine/boot.js ---- */
-/* boot.js: restore progress, apply settings, start the router. Runs last, in its own script block. */
+/* boot.js: restore progress, apply settings, start the router, offer a restore link. Runs last, in its own script block. */
 (function (G) {
 'use strict';
 try {
+  const restore = G.persist.takeRestore();
   G.store.dispatch('init', G.persist.load());
   G.persist.start();
   G.ui.applySettings();
@@ -4031,6 +4178,7 @@ try {
   G.bus.on('progress-merged', () => G.router.name() !== 'level' && G.router.rerender());
   G.scoring.awardBadges({});
   G.router.start();
+  if (restore !== null) G.screens.settings.restoreLink(restore);
   if (window.__game) {
     window.__game.ready = true;
     if (G.testRun) setTimeout(G.runTestReport);
