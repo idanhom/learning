@@ -2,11 +2,11 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-rP8mwBFKCEXmPqzCy3FG6NrFjUvp5dZIJUsuH8sNmtM=' 'sha256-dq2xLzzeaWzMvvJ49w21C1F/mCEysOZ8+AUPAinxrkM=' 'sha256-5r7n59Ak6ikl1b/bS/XOMIeAq/matXGpUs1nOSZx9KE=' 'sha256-P4NAePtiidkp3HKHMFtJNdAeMvo7wnCglcxrFnRIt1w='; style-src 'unsafe-inline'; img-src data: blob:; font-src 'none'; connect-src 'none'; media-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-JjW7w5Cd+uUAZ7kJD9XWspDMYzCgc6s8CEpjYlQQ3BQ=' 'sha256-dq2xLzzeaWzMvvJ49w21C1F/mCEysOZ8+AUPAinxrkM=' 'sha256-5r7n59Ak6ikl1b/bS/XOMIeAq/matXGpUs1nOSZx9KE=' 'sha256-P4NAePtiidkp3HKHMFtJNdAeMvo7wnCglcxrFnRIt1w='; style-src 'unsafe-inline'; img-src data: blob:; font-src 'none'; connect-src 'none'; media-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <meta name="referrer" content="no-referrer">
-<meta name="generator" content="gamify-artifact engine 2.1.0">
+<meta name="generator" content="gamify-artifact engine 2.2.0">
 <title>Which Way Out: route lookup from the ground up</title>
 <link rel="icon" href="data:,">
 <style>
@@ -483,7 +483,7 @@ button.hs-node:hover:not(:disabled) { border-color: var(--accent); }
 (function () {
 'use strict';
 const G = (window.G = window.G || {});
-G.version = '2.1.0';
+G.version = '2.2.0';
 const test = new URLSearchParams(location.search);
 G.testMode = /^(1|run)$/.test(test.get('__test') || '');
 G.testRun = test.get('__test') === 'run';
@@ -651,6 +651,18 @@ U.hash = (str) => {
 };
 U.pct = (x) => Math.round(x * 100) + '%';
 U.plural = (n, one) => n + ' ' + one + (n === 1 ? '' : 's');
+// Hands `text` to the browser as a download called `name`. Nothing leaves the device.
+U.save = (name, text, type) => {
+  const url = URL.createObjectURL(new Blob([text], { type: type }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  return name;
+};
 
 // Mechanics: { type, scored?, mount(el, item, api), solve(item), grade(item, answer) }.
 G.mechanics = {};
@@ -1218,17 +1230,7 @@ G.persist = {
   flush: () => scheduled.flush(),
   inMemory: () => useMemory,
   backupText: exportText,
-  saveFile() {
-    const url = URL.createObjectURL(new Blob([exportText()], { type: 'application/json' }));
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = G.content.meta.gameId + '-progress.json';
-    document.body.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 4000);
-    return a.download;
-  },
+  saveFile: () => U.save(G.content.meta.gameId + '-progress.json', exportText(), 'application/json'),
   async restoreLink() {
     if (!canCode()) throw new Error('This browser cannot make progress codes.');
     return location.href.split('#')[0] + '#restore=' + await encodeCode(exportText());
@@ -2342,11 +2344,17 @@ G.screens.glossary = {
 })(window.G);
 
 /* ---- engine/screens/settings.js ---- */
-/* screens/settings.js: sound, motion, theme, and progress backup / restore / reset. */
+/* screens/settings.js: sound, motion, theme, progress backup / restore / reset, and saving the game file. */
 (function (G) {
 'use strict';
 const h = G.h, t = G.t, ui = G.ui;
-const set = (key, value) => { G.store.dispatch('setting', { key: key, value: value }); ui.applySettings(); G.bus.emit('settings'); };
+// The page as built, taken now, before boot renders anything into it. With the script blocks it is the game file again.
+// Script text never changes and is written back as it is, so the CSP hashes of a saved copy still match.
+const shell = [document.documentElement.cloneNode(false).outerHTML.replace('</html>', ''), document.head.outerHTML, '<body>']
+  .concat([...document.body.children].filter((e) => e.tagName !== 'SCRIPT').map((e) => e.outerHTML));
+const gameFile = () => '<!doctype html>\n' + shell.concat([...document.querySelectorAll('body > script')]
+  .filter((s) => !s.id || s.id === 'game-content').map((s) => s.outerHTML), '</body>', '</html>', '').join('\n');
+const set =(key, value) => { G.store.dispatch('setting', { key: key, value: value }); ui.applySettings(); G.bus.emit('settings'); };
 
 function toggle(key, label, desc) {
   const btn = h('button.switch', { role: 'switch', 'aria-checked': String(!!G.settings()[key]), id: 'set-' + key, on: { click() {
@@ -2444,6 +2452,7 @@ function linkFlow(code) {
 
 G.screens.settings = {
   restoreLink: linkFlow,
+  gameFile: gameFile,
   mount(el) {
     let link = null;
     G.persist.restoreLink().then((x) => { link = x; }, () => {});
@@ -2457,6 +2466,11 @@ G.screens.settings = {
         h('div.row', null, btn('Back up', () => backupFlow(link)), btn('Restore', restoreFlow),
           btn('Reset', () => ui.confirm('Reset all progress?', 'XP, stars, badges, reviews and lab goals will be deleted. This cannot be undone.', 'Reset', t.cancel, true)
             .then((ok) => { if (ok) { G.persist.reset(); done('Progress reset'); } }), '.danger'))),
+      h('section.card', { 'aria-labelledby': 'offline-h' }, h('h2.h-small', { id: 'offline-h' }, 'Play offline'),
+        h('p.muted', null, location.protocol === 'file:' ? 'You are playing from a file on this device, so the game already works without a connection.'
+          : 'The whole game is one file. Save it to this device, then open the saved file to play without a connection.'),
+        h('p.muted.small', null, 'Progress does not travel with the file. To bring it along, Back up here and Restore in the saved copy.'),
+        h('div.row', null, btn('Save game file', () => ui.toast('Saving ' + G.util.save(G.content.meta.gameId + '.html', gameFile(), 'text/html') + ' to your downloads', 'check')))),
       h('p.muted.small.center', null, 'Engine ' + G.version + '. Press ? for keyboard shortcuts.'));
     return {};
   }
